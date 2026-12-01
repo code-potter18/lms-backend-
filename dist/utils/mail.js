@@ -37,20 +37,43 @@ exports.sendPatientReportAvailableEmail = exports.sendPatientActivationEmail = e
 const nodemailer = __importStar(require("nodemailer"));
 let transporter = null;
 const isSmtpConfigured = () => Boolean(process.env.MAIL_HOST && process.env.MAIL_USER && process.env.MAIL_PASS);
+const getMailFrom = () => {
+    const raw = (process.env.MAIL_FROM || process.env.MAIL_USER || "").trim();
+    if (!raw)
+        return "NexaLab";
+    return raw.includes("<") ? raw : `"NexaLab" <${raw}>`;
+};
+const SMTP_TIMEOUTS = {
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 20000,
+};
+const getBaseSmtpOptions = () => {
+    const port = Number(process.env.MAIL_PORT) || 587;
+    return {
+        host: process.env.MAIL_HOST,
+        port,
+        secure: port === 465,
+        auth: {
+            user: process.env.MAIL_USER,
+            pass: process.env.MAIL_PASS,
+        },
+        ...SMTP_TIMEOUTS,
+    };
+};
 const getTransporter = () => {
     if (!transporter) {
-        transporter = nodemailer.createTransport({
-            host: process.env.MAIL_HOST,
-            port: Number(process.env.MAIL_PORT) || 587,
-            secure: Number(process.env.MAIL_PORT) === 465,
-            auth: {
-                user: process.env.MAIL_USER,
-                pass: process.env.MAIL_PASS,
-            },
-        });
-        transporter.verify((error, success) => {
+        transporter = nodemailer.createTransport(getBaseSmtpOptions());
+        transporter.verify((error) => {
             if (error) {
-                console.error("SMTP Verify Error:", error);
+                console.error("SMTP Verify Error:", {
+                    host: process.env.MAIL_HOST,
+                    port: Number(process.env.MAIL_PORT) || 587,
+                    code: error?.code,
+                    command: error?.command,
+                    responseCode: error?.responseCode,
+                    message: error.message,
+                });
             }
             else {
                 console.log("SMTP Server is ready");
@@ -65,11 +88,11 @@ const sendOtpEmail = async (to, otp) => {
         return;
     }
     await getTransporter().sendMail({
-        from: process.env.MAIL_FROM || process.env.MAIL_USER,
+        from: getMailFrom(),
         to,
-        subject: "Your Login OTP",
+        subject: "Your Login OTP - NexaLab",
         html: `
-      <h2>Hospital Management System</h2>
+      <h2>NexaLab Laboratory Management System</h2>
       <p>Your OTP is:</p>
       <h1>${otp}</h1>
       <p>This OTP is valid for 5 minutes.</p>
@@ -96,13 +119,7 @@ const escapeHtml = (value) => value.replace(/[&<>"']/g, (character) => {
    a failure before it is safely retryable. The custom logger swallows the
    protocol output instead of printing it. */
 const createTrackedTransporter = (tracker) => nodemailer.createTransport({
-    host: process.env.MAIL_HOST,
-    port: Number(process.env.MAIL_PORT) || 587,
-    secure: Number(process.env.MAIL_PORT) === 465,
-    auth: {
-        user: process.env.MAIL_USER,
-        pass: process.env.MAIL_PASS,
-    },
+    ...getBaseSmtpOptions(),
     debug: true,
     logger: {
         debug: (...args) => {
@@ -116,8 +133,12 @@ const createTrackedTransporter = (tracker) => nodemailer.createTransport({
             }
         },
         info: () => undefined,
-        warn: () => undefined,
-        error: () => undefined,
+        warn: (...args) => {
+            console.warn("[SMTP Warn]", ...args);
+        },
+        error: (...args) => {
+            console.error("[SMTP Error]", ...args);
+        },
     },
 });
 const sendLabReportEmail = async (to, reportId, pdf, patientName, tracker) => {
@@ -130,20 +151,20 @@ const sendLabReportEmail = async (to, reportId, pdf, patientName, tracker) => {
         "Please find your laboratory report attached to this email.\n\n" +
         "For any clarification regarding your report, please contact the hospital laboratory department.\n\n" +
         "Thank you for choosing our services.\n\n" +
-        "Regards,\nHMS Laboratory Department";
+        "Regards,\nNexaLab Laboratory Department";
     return (tracker ? createTrackedTransporter(tracker) : getTransporter()).sendMail({
-        from: process.env.MAIL_FROM || process.env.MAIL_USER,
+        from: getMailFrom(),
         to,
-        subject: "Your Laboratory Test Report - HMS",
+        subject: "Your Laboratory Test Report - NexaLab",
         text: `${greeting}\n\n${body}`,
         html: `
       <div style="font-family: Arial, Helvetica, sans-serif; color: #1f2937; line-height: 1.6;">
         <p>${escapeHtml(greeting)}</p>
         <p>Your laboratory test report is ready.</p>
         <p>Please find your laboratory report attached to this email.</p>
-        <p>For any clarification regarding your report, please contact the hospital laboratory department.</p>
+        <p>For any clarification regarding your report, please contact the laboratory department.</p>
         <p>Thank you for choosing our services.</p>
-        <p style="margin-bottom: 0;">Regards,<br />HMS Laboratory Department</p>
+        <p style="margin-bottom: 0;">Regards,<br />NexaLab Laboratory Department</p>
       </div>
     `,
         attachments: [
@@ -162,8 +183,8 @@ const sendPatientActivationEmail = async (to, patientName, token, patientId, use
         "http://localhost:5173";
     const activationUrl = `${portalUrl}/set-password?id=${encodeURIComponent(username || patientId || "")}${isReset ? "&mode=reset" : "&mode=activate"}`;
     const subject = isReset
-        ? "Reset Your Patient Portal Password - Laboratory Services"
-        : "Activate Your Patient Portal Account - Laboratory Services";
+        ? "Reset Your Patient Portal Password - NexaLab"
+        : "Activate Your Patient Portal Account - NexaLab";
     const actionText = isReset
         ? "reset your password"
         : "set your password and activate your account";
@@ -175,12 +196,12 @@ const sendPatientActivationEmail = async (to, patientName, token, patientId, use
     const name = patientName?.trim() || "Patient";
     const identifierDisplay = username || patientId;
     return getTransporter().sendMail({
-        from: process.env.MAIL_FROM || process.env.MAIL_USER,
+        from: getMailFrom(),
         to,
         subject,
         html: `
       <div style="font-family: Arial, Helvetica, sans-serif; color: #1f2937; line-height: 1.6; max-width: 600px; margin: 0 auto; padding: 20px;">
-        <h2 style="color: #00488D;">Welcome to Laboratory Patient Portal</h2>
+        <h2 style="color: #00488D;">Welcome to NexaLab Patient Portal</h2>
         <p>Dear ${escapeHtml(name)},</p>
         <p>Your patient portal account has been prepared${identifierDisplay ? ` with Username: <strong>${escapeHtml(identifierDisplay)}</strong>` : ""}.</p>
         <p>Please click the button below to ${actionText}:</p>
@@ -192,7 +213,7 @@ const sendPatientActivationEmail = async (to, patientName, token, patientId, use
           <span style="font-size: 28px; font-weight: bold; letter-spacing: 4px; color: #00488D;">${escapeHtml(token)}</span>
         </div>
         <p>This verification link and token are valid for 24 hours. For security, never share them with anyone.</p>
-        <p>Regards,<br />Laboratory Department</p>
+        <p>Regards,<br />NexaLab Laboratory Department</p>
       </div>
     `,
     });
@@ -206,16 +227,16 @@ const sendPatientReportAvailableEmail = async (to, patientName, reportId, testNa
     const name = patientName?.trim() || "Patient";
     const testsStr = testNames?.length ? ` (${testNames.join(", ")})` : "";
     return getTransporter().sendMail({
-        from: process.env.MAIL_FROM || process.env.MAIL_USER,
+        from: getMailFrom(),
         to,
-        subject: `Your Lab Report is Ready${testsStr}`,
+        subject: `Your Lab Report is Ready - NexaLab${testsStr}`,
         html: `
       <div style="font-family: Arial, Helvetica, sans-serif; color: #1f2937; line-height: 1.6; max-width: 600px; margin: 0 auto; padding: 20px;">
-        <h2 style="color: #00488D;">Laboratory Test Report Ready</h2>
+        <h2 style="color: #00488D;">NexaLab Laboratory Test Report Ready</h2>
         <p>Dear ${escapeHtml(name)},</p>
         <p>Your laboratory test report <strong>#${escapeHtml(reportId)}</strong>${escapeHtml(testsStr)} has been approved and is now available in your Patient Portal.</p>
         <p>Please log in to your Patient Portal to view and securely download your report.</p>
-        <p>Regards,<br />Laboratory Department</p>
+        <p>Regards,<br />NexaLab Laboratory Department</p>
       </div>
     `,
     });

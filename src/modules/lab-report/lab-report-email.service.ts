@@ -311,7 +311,7 @@ export class LabReportEmailService {
         patientNameFor(report),
         tracker,
       );
-      if (!(result.accepted ?? []).some((recipient) => recipient.toLowerCase() === email.toLowerCase())) {
+      if (!(result.accepted ?? []).some((recipient: string) => String(recipient).toLowerCase() === email.toLowerCase())) {
         const reason = "The SMTP server did not accept the patient's email address.";
         const failedAt = new Date();
         await prisma.lab_report_email_delivery.update({
@@ -367,20 +367,38 @@ export class LabReportEmailService {
       if (current?.status === EmailDeliveryStatus.FAILED) throw error;
 
       const reason = error instanceof Error ? error.message : "Email delivery failed.";
-      const smtpResponseCode =
-        typeof error === "object" && error !== null && "responseCode" in error
-          ? Number(error.responseCode)
-          : null;
+      const errObj =
+        typeof error === "object" && error !== null
+          ? (error as {
+              code?: unknown;
+              command?: unknown;
+              responseCode?: unknown;
+              response?: unknown;
+            })
+          : {};
+      const smtpResponseCode = errObj.responseCode ? Number(errObj.responseCode) : null;
+      const command = String(errObj.command ?? "").toUpperCase();
+
+      console.error("[LabReportEmail] SMTP delivery error:", {
+        reportId: report.lab_report_id,
+        deliveryId: delivery.id,
+        host: process.env.MAIL_HOST,
+        port: Number(process.env.MAIL_PORT) || 587,
+        secure: Number(process.env.MAIL_PORT) === 465,
+        code: errObj.code ?? null,
+        command: command || null,
+        responseCode: smtpResponseCode,
+        response: errObj.response ?? null,
+        message: reason,
+        messageDataStarted: tracker.messageDataStarted,
+      });
+
       /* A server rejection (responseCode) or a failure before the server
          answered 354 to DATA is a clean FAILED: nothing reached the patient, so
          a retry is safe. Once the message body was being transmitted a broken
          connection leaves the outcome genuinely unknown - resending could
          duplicate the email. `command === "DATA"` covers nodemailer builds
          that report the phase directly. */
-      const command =
-        typeof error === "object" && error !== null && "command" in error
-          ? String((error as { command?: unknown }).command ?? "").toUpperCase()
-          : "";
       const outcomeUnknown =
         !smtpResponseCode && (command === "DATA" || tracker.messageDataStarted);
       const failedAt = new Date();
